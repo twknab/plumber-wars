@@ -43,8 +43,14 @@ variable "max_instances" {
 
 resource "google_service_account" "game" {
   account_id   = "plumber-wars-runtime"
-  display_name = "Plumber Wars static game runtime"
-  # Static files need no project IAM roles or credentials.
+  display_name = "Plumber Wars runtime (Firestore leaderboard only)"
+}
+
+# The leaderboard (/api/scores) reads and writes Firestore; that is the runtime's only permission.
+resource "google_project_iam_member" "game_firestore" {
+  project = var.project_id
+  role    = "roles/datastore.user"
+  member  = "serviceAccount:${google_service_account.game.email}"
 }
 
 resource "google_cloud_run_v2_service" "game" {
