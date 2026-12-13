@@ -54,7 +54,7 @@ jobs:
         run: |
           gcloud run deploy "$SERVICE" --project "${{ secrets.GCP_PROJECT }}" --region "$REGION" --source . \
             --service-account "plumber-wars-runtime@${{ secrets.GCP_PROJECT }}.iam.gserviceaccount.com" \
-            --allow-unauthenticated --port 8080 --cpu 1 --memory 256Mi --min-instances 0 --max-instances 3 --concurrency 80 --quiet
+            --allow-unauthenticated --port 8080 --cpu 1 --memory 256Mi --min-instances 0 --max-instances 2 --concurrency 80 --timeout 60 --quiet
           gcloud run services update-traffic "$SERVICE" --project "${{ secrets.GCP_PROJECT }}" --region "$REGION" --to-latest --quiet
       - name: Smoke test
         if: steps.fresh.outputs.skip != 'true'

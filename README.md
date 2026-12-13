@@ -189,6 +189,27 @@ leaderboard API (`GET/POST /api/scores`), which stores entries in **Firestore** 
 using the Cloud Run service account. Entries are validated in `server/scores.mjs` (three-letter initials, a
 blocklist for slurs, 16 per-job bests each capped). `npm run dev` swaps in an in-memory stand-in.
 
+### Cost guardrails
+
+The game is public with no load balancer or WAF in front, so the limits live in the deployment itself:
+
+- **Hard caps:** every deploy path sets 2 instances max, 80 requests per instance and a 60-second timeout.
+- **Leaderboard throttle** (`server/scores.mjs`): one score post per client every 20 seconds, keyed on the
+  address Cloud Run appends to `X-Forwarded-For` (never one the caller typed), plus 20 posts a minute overall
+  per instance.
+- **Kill switch** (`bash deploy/killswitch.sh`, safe to re-run): a private Cloud Run service
+  (`infra/killswitch/`) that listens on a Pub/Sub topic. When the billing budget in `GCP_BUDGET` is spent, or
+  traffic stays above 20 requests/s for 5 minutes, or more than 2 GB leaves in an hour, it sets the game's
+  ingress to `internal`, which turns away all public traffic. Nothing else in the project is touched. It stays
+  closed (deploys do not reopen it) until you run:
+
+  ```bash
+  gcloud run services update plumber-wars --region us-west1 --ingress all
+  ```
+
+  Budget messages repeat while the month is over budget, so after a budget trip raise the budget (or wait for
+  the new month) before reopening. Budget data lags by hours; the traffic alert is the fast trip.
+
 ### CI/CD
 
 - **Pre-merge gates** (`.github/workflows/ci.yml`, every push and PR): `npm test`, `npm run build`, a server
