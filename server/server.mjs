@@ -7,7 +7,7 @@ import { stat } from 'node:fs/promises';
 import { createGzip } from 'node:zlib';
 import { createReadStream } from 'node:fs';
 import path from 'node:path';
-import { validateEntry, TOP_N } from './scores.mjs';
+import { validateEntry, clientIp, makeLimiter, TOP_N } from './scores.mjs';
 
 const PORT = +process.env.PORT || 8080;
 const ROOT = path.resolve(process.env.STATIC_DIR || 'dist');
@@ -61,7 +61,7 @@ async function addScore(e) {
 }
 
 // --- API ---------------------------------------------------------------------------------------
-const recent = new Map(); // ip -> last submit time (one entry per 20s per client)
+const limiter = makeLimiter(); // one post per client every 20s, and a cap on posts per minute overall
 function json(res, code, obj) { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); }
 async function api(req, res) {
   try {
@@ -69,12 +69,13 @@ async function api(req, res) {
     const mine = top => { const me = new URL(req.url, 'http://x').searchParams.get('me'); return top.map(({ id, ...e }) => (me && id === me ? { ...e, you: true } : e)); };
     if (req.method === 'GET') return json(res, 200, { top: mine(await topScores()) });
     if (req.method !== 'POST') return json(res, 405, { error: 'method' });
-    const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
-    if (Date.now() - (recent.get(ip) || 0) < 20000) return json(res, 429, { error: 'slow down' });
+    const ip = clientIp(req.headers['x-forwarded-for'], req.socket.remoteAddress);
+    if (limiter.blocked(ip)) return json(res, 429, { error: 'slow down' });
     let raw = ''; for await (const c of req) { raw += c; if (raw.length > 4000) return json(res, 413, { error: 'too big' }); }
     let body; try { body = JSON.parse(raw); } catch { return json(res, 400, { error: 'bad json' }); }
     const v = validateEntry(body); if (v.error) return json(res, 400, v);
-    recent.set(ip, Date.now()); if (recent.size > 5000) recent.clear();
+    if (limiter.blocked(ip)) return json(res, 429, { error: 'slow down' }); // re-check: the body read above is async
+    limiter.accept(ip);
     await addScore(v);
     const top = await topScores(true);
     return json(res, 200, { rank: await rankOf(v.score), top: top.map(({ id, ...e }) => (v.player && id === v.player ? { ...e, you: true } : e)) });

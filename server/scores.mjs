@@ -24,3 +24,32 @@ export function validateEntry(body) {
   const player = typeof body.player === 'string' && /^[a-z0-9]{12,40}$/.test(body.player) ? body.player : null;
   return { initials, score, cleared, hero, player };
 }
+
+// --- submit throttling ---------------------------------------------------------------------------
+// The caller's real address. Cloud Run appends the address it actually saw to X-Forwarded-For, so only
+// the LAST entry can be trusted; anything before it is whatever the caller chose to send.
+export function clientIp(xff, remote = '') {
+  const hops = String(xff || '').split(',').map(s => s.trim()).filter(Boolean);
+  return hops.pop() || remote || '';
+}
+
+// Two limits on accepted score posts, both per server instance: one per client every `perClientMs`, and
+// `perMinute` in total, so a crowd of addresses still can't run up Firestore reads and writes.
+export function makeLimiter({ perClientMs = 20000, perMinute = 20, maxClients = 5000 } = {}) {
+  const recent = new Map(); // ip -> time of that client's last accepted post
+  let windowStart = 0, inWindow = 0;
+  const roll = now => { if (now - windowStart >= 60000) { windowStart = now; inWindow = 0; } };
+  return {
+    // null when the post may go ahead, else why not: 'client' (this caller, too soon) or 'busy' (everyone)
+    blocked(ip, now = Date.now()) {
+      roll(now);
+      if (now - (recent.get(ip) ?? -Infinity) < perClientMs) return 'client';
+      return inWindow >= perMinute ? 'busy' : null;
+    },
+    accept(ip, now = Date.now()) {
+      roll(now); inWindow++;
+      if (recent.size >= maxClients) recent.clear();
+      recent.set(ip, now);
+    },
+  };
+}

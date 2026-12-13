@@ -34,7 +34,7 @@ variable "image" {
 
 variable "max_instances" {
   type    = number
-  default = 3
+  default = 2
   validation {
     condition     = var.max_instances >= 1 && var.max_instances <= 10 && floor(var.max_instances) == var.max_instances
     error_message = "Choose an integer between 1 and 10."
